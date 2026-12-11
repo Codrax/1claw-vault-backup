@@ -11,6 +11,13 @@ use age::secrecy::SecretString;
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
+// like println!, but a closed pipe (| head) isn't a panic
+macro_rules! out {
+    ($($t:tt)*) => {{
+        let _ = writeln!(std::io::stdout(), $($t)*);
+    }};
+}
+
 const HELP: &str = "vault-backup: encrypted offline snapshots of 1Claw vaults
 
 usage:
@@ -157,11 +164,11 @@ pub fn run(args: &[String]) -> Option<i32> {
     let s = Settings::load();
     let r = match cmd {
         "-h" | "--help" | "help" => {
-            println!("{HELP}");
+            out!("{HELP}");
             Ok(0)
         }
         "-V" | "--version" => {
-            println!("vault-backup {}", env!("CARGO_PKG_VERSION"));
+            out!("vault-backup {}", env!("CARGO_PKG_VERSION"));
             Ok(0)
         }
         "create" => create(&s, rest),
@@ -209,7 +216,7 @@ fn create(s: &Settings, args: &[String]) -> Result<i32, String> {
         snapshot::lock_kind(&lock).label(),
         snapshot::human_size(std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0))
     );
-    println!("{}", path.display());
+    out!("{}", path.display());
     Ok(if has(args, &["--strict"]) && !skipped.is_empty() { 3 } else { 0 })
 }
 
@@ -220,13 +227,13 @@ fn list(s: &Settings, args: &[String]) -> Result<i32, String> {
         eprintln!("no snapshots in {}", config::tilde(&dir.to_string_lossy()));
         return Ok(0);
     }
-    println!("{:<17} {:<11} {:>7} {:>9}  {:<36} {}", "created (utc)", "encrypted", "secrets", "size", "file", "vaults");
+    out!("{:<17} {:<11} {:>7} {:>9}  {:<36} {}", "created (utc)", "encrypted", "secrets", "size", "file", "vaults");
     for f in files {
         let (n, vaults) = match &f.listing {
             Some(l) => (l.secrets.to_string(), l.vaults.iter().map(|v| v.name.as_str()).collect::<Vec<_>>().join(",")),
             None => ("?".into(), "?".into()),
         };
-        println!(
+        out!(
             "{:<17} {:<11} {:>7} {:>9}  {:<36} {}",
             f.created.format("%Y-%m-%d %H:%M"),
             f.encryption.label(),
@@ -244,10 +251,10 @@ fn verify(s: &Settings, args: &[String]) -> Result<i32, String> {
     let r = snapshot::verify(&snap);
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     for p in &r.problems {
-        println!("✖ {p}");
+        out!("✖ {p}");
     }
     if r.ok() {
-        println!(
+        out!(
             "ok {name}: {} vault(s), {} secrets, {} versions, every hash matches{}",
             r.vaults,
             r.secrets,
@@ -256,7 +263,7 @@ fn verify(s: &Settings, args: &[String]) -> Result<i32, String> {
         );
         Ok(0)
     } else {
-        println!("{name}: {} problem(s)", r.problems.len());
+        out!("{name}: {} problem(s)", r.problems.len());
         Ok(1)
     }
 }
@@ -285,7 +292,7 @@ fn diff_cmd(s: &Settings, args: &[String]) -> Result<i32, String> {
             None => live_match(&all, v),
         };
         let Some(target) = target else {
-            println!("{}: no such vault in 1Claw now (all {} secrets would be restored)", v.name, v.secrets.len());
+            out!("{}: no such vault in 1Claw now (all {} secrets would be restored)", v.name, v.secrets.len());
             any = true;
             continue;
         };
@@ -293,7 +300,7 @@ fn diff_cmd(s: &Settings, args: &[String]) -> Result<i32, String> {
         let m = snap.manifest.iter().find(|m| m.id == v.id && m.name == v.name).ok_or("snapshot manifest is incomplete, run verify")?;
         let rows = diff::diff(m, &live);
         let n = Counts::of(&rows);
-        println!(
+        out!(
             "{} -> {}: {} changed, {} deleted since, {} new since, {} same",
             v.name, target.name, n.changed, n.removed, n.added, n.same
         );
@@ -304,15 +311,15 @@ fn diff_cmd(s: &Settings, args: &[String]) -> Result<i32, String> {
                 (None, Some(b)) => format!("live v{b}"),
                 _ => String::new(),
             };
-            println!("  {} {:<40} {:<14} {}", r.change.sign(), r.path, r.change.label(), ver);
+            out!("  {} {:<40} {:<14} {}", r.change.sign(), r.path, r.change.label(), ver);
             if has(args, &["--show-values"])
                 && let Some(d) = v.secrets.iter().find(|d| d.path == r.path)
             {
-                println!("      snapshot: {}", d.value);
+                out!("      snapshot: {}", d.value);
             }
         }
         for k in skipped {
-            println!("  ? {:<40} couldn't read live value: {}", k.path, k.reason);
+            out!("  ? {:<40} couldn't read live value: {}", k.path, k.reason);
         }
         any |= n.differs();
     }
@@ -354,7 +361,7 @@ fn restore_cmd(s: &Settings, args: &[String]) -> Result<i32, String> {
             None => vec![],
         };
         let steps = restore::plan(v, &live, &filter, only_missing);
-        println!(
+        out!(
             "{} -> {}{}: {} create, {} overwrite, {} skip",
             v.name,
             target_name,
@@ -364,17 +371,17 @@ fn restore_cmd(s: &Settings, args: &[String]) -> Result<i32, String> {
             restore::count(&steps, Action::Skip)
         );
         for st in &steps {
-            println!("  {:<9} {:<40} {}", st.action.label(), st.path, st.note);
+            out!("  {:<9} {:<40} {}", st.action.label(), st.path, st.note);
         }
         plans.push((v, target.cloned(), target_name, steps));
     }
     let writes: usize = plans.iter().map(|p| p.3.iter().filter(|s| s.action != Action::Skip).count()).sum();
     if writes == 0 {
-        println!("nothing to write");
+        out!("nothing to write");
         return Ok(0);
     }
     if dry {
-        println!("dry run, {writes} secret(s) would be written");
+        out!("dry run, {writes} secret(s) would be written");
         return Ok(0);
     }
     if !has(args, &["-y", "--yes"]) {
@@ -382,7 +389,7 @@ fn restore_cmd(s: &Settings, args: &[String]) -> Result<i32, String> {
             return Err("not a terminal: add --yes to write, or --dry-run to only look".into());
         }
         if !confirm(&format!("write {writes} secret(s)?")) {
-            println!("nothing written");
+            out!("nothing written");
             return Ok(1);
         }
     }
@@ -393,9 +400,9 @@ fn restore_cmd(s: &Settings, args: &[String]) -> Result<i32, String> {
             None => c.create_vault(&name, &format!("restored by vault-backup from {}", v.name))?.id,
         };
         let out = restore::apply(&mut c, &id, v, &steps, |_, _, _| {});
-        println!("{name}: wrote {}", out.written);
+        out!("{name}: wrote {}", out.written);
         for e in &out.errors {
-            println!("  ✖ {e}");
+            out!("  ✖ {e}");
         }
         errors += out.errors.len();
     }
@@ -418,10 +425,10 @@ fn prune(s: &Settings, args: &[String]) -> Result<i32, String> {
     for &i in &gone {
         let f = &files[i];
         if dry {
-            println!("would delete {}", f.name);
+            out!("would delete {}", f.name);
         } else {
             remove_snapshot(&f.path).map_err(|e| format!("{}: {e}", f.name))?;
-            println!("deleted {}", f.name);
+            out!("deleted {}", f.name);
         }
     }
     eprintln!("{} kept, {} {}", files.len() - gone.len(), gone.len(), if dry { "to delete" } else { "deleted" });
