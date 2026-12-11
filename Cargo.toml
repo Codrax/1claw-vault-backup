@@ -1,0 +1,25 @@
+[package]
+name = "vault-backup"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = ["gui"]
+# cron boxes and CI runners can build with --no-default-features (no GUI libs)
+gui = ["dep:eframe"]
+
+[dependencies]
+age = "0.11"
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+directories = "6.0.0"
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"], optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.10"
+urlencoding = "2.1.3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
